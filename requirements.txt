@@ -1,0 +1,5 @@
+CoolProp
+numpy
+matplotlib
+fastapi
+uvicorn

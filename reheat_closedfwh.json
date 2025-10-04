@@ -1,0 +1,32 @@
+{
+  "components": [
+    {
+      "type": "Pump",
+      "params": { "P_in": 0.006, "P_out": 15.0, "eta": 0.85, "T": 293.15 }
+    },
+    {
+      "type": "Boiler",
+      "params": { "P": 15.0, "T": 813.15, "eta": 0.90 }
+    },
+    {
+      "type": "Turbine",
+      "params": { "P_out": 2.0, "eta": 0.89 }
+    },
+    {
+      "type": "Reheater",
+      "params": { "P": 2.0, "T": 813.15 }
+    },
+    {
+      "type": "Turbine",
+      "params": { "P_out": 0.006, "eta": 0.89 }
+    },
+    {
+      "type": "ClosedFWH",
+      "params": { "stage": 0, "P_fwh_MPa": 2.0, "T_fw_in_K": 293.15, "T_fw_out_K": 450.0 }
+    },
+    {
+      "type": "Condenser",
+      "params": { "P": 0.006 }
+    }
+  ]
+}

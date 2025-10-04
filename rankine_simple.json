@@ -1,0 +1,20 @@
+{
+  "components": [
+    {
+      "type": "Pump",
+      "params": { "P_in": 0.006, "P_out": 15.0, "eta": 0.85, "T": 293.15 }
+    },
+    {
+      "type": "Boiler",
+      "params": { "P": 15.0, "T": 813.15, "eta": 0.90 }
+    },
+    {
+      "type": "Turbine",
+      "params": { "P_out": 0.006, "eta": 0.88 }
+    },
+    {
+      "type": "Condenser",
+      "params": { "P": 0.006 }
+    }
+  ]
+}
