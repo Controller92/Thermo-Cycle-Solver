@@ -9,6 +9,13 @@ It prints the reports for quick inspection.
 """
 from pprint import pprint
 import json
+import os
+import sys
+
+# Make sure the project root is importable when running this script directly
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 from cycle_builder import CycleBuilder
 

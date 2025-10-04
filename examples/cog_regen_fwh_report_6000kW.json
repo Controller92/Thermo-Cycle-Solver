@@ -1,0 +1,52 @@
+{
+  "per_kg": {
+    "h_boiler_out_kJkg": 3497.559003132798,
+    "h_boiler_source": "props_from_T",
+    "stages": [
+      {
+        "stage": 0,
+        "h_in": 3497.559003132798,
+        "h_out": 2975.160175342134,
+        "work": 522.3988277906637,
+        "P_in": 8.0,
+        "P_out": 1.0
+      },
+      {
+        "stage": 1,
+        "h_in": 2975.160175342134,
+        "h_out": 2304.6814159875885,
+        "work": 670.4787593545457,
+        "P_in": 1.0,
+        "P_out": 0.01
+      }
+    ],
+    "extractions": [
+      {
+        "stage": 0,
+        "y_per_feed_kg_per_kg": 0.14891341349759382,
+        "h_cond_kJkg": 762.5150697660794,
+        "P_fwh_MPa": 1.0,
+        "h_fw_out_kJkg": 800.0
+      }
+    ],
+    "h_cond_out_kJkg": 191.80594455888425,
+    "q_rejected_kJkg": 2112.8754714287043,
+    "total_work_kJkg": 1192.8775871452094,
+    "pump_h_in_kJkg": 191.80594455888425,
+    "pump_h_out_kJkg": 201.22322233167554,
+    "pump_work_kJkg": 9.4172777727913,
+    "net_work_kJkg": 1183.4603093724181,
+    "closed_fwh_feed_h_kJkg": 800.0,
+    "h_feed_kJkg": 800.0
+  },
+  "summary": {
+    "m_dot_kg_s": 5.069878518513024,
+    "power_target_kW": 6000.0,
+    "W_out_kW": 6000.0,
+    "Q_in_kW": 15195.884936004866,
+    "thermal_efficiency": 0.3948437373188911,
+    "warnings": [
+      "Used conservative estimate for h_cond_liq at 20 C"
+    ]
+  }
+}

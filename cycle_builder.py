@@ -14,6 +14,7 @@ from pprint import pprint
 
 import SteamCycle
 import sys
+from env import PropsSI as ENV_PropsSI, coolprop_available as env_coolprop_available
 
 
 class UserCancel(Exception):
@@ -258,51 +259,6 @@ class CycleBuilder:
         issues = self.validate()
         valid = len(issues) == 0
         out = {'valid': valid, 'issues': issues, 'cycle': self.to_dict()}
-
-        # If the cycle is valid, attempt a small solve to provide a concise summary
-        # This is non-fatal: failures here do not change the validation result
-        if valid:
-            try:
-                try:
-                    from main import PropsSI as _PropsSI
-                except Exception:
-                    _PropsSI = None
-                res = self.close_and_solve(_PropsSI, target_power_kW=None)
-                if res.get('ok'):
-                    rpt = res['report']
-                    out['close_report'] = rpt
-                    # build a compact summary
-                    per = rpt.get('per_kg', {})
-                    summ = {}
-                    summ['net_work_kJkg'] = per.get('net_work_kJkg')
-                    summ['total_work_kJkg'] = per.get('total_work_kJkg')
-                    summ['pump_work_kJkg'] = per.get('pump_work_kJkg', 0.0)
-                    summ['h_boiler_out_kJkg'] = per.get('h_boiler_out_kJkg')
-                    summ['h_feed_kJkg'] = per.get('h_feed_kJkg')
-                    summ['h_cond_out_kJkg'] = per.get('h_cond_out_kJkg')
-                    out['close_summary'] = summ
-                    # print a small human-friendly summary
-                    try:
-                        print('\nCycle close summary:')
-                        print(f"  net work per kg: {summ['net_work_kJkg']:.3f} kJ/kg")
-                        if summ.get('pump_work_kJkg') is not None:
-                            print(f"  pump work per kg: {summ['pump_work_kJkg']:.3f} kJ/kg")
-                        if summ.get('h_feed_kJkg') is not None:
-                            print(f"  feed enthalpy: {summ['h_feed_kJkg']:.3f} kJ/kg")
-                        if summ.get('h_boiler_out_kJkg') is not None:
-                            print(f"  boiler outlet enthalpy: {summ['h_boiler_out_kJkg']:.3f} kJ/kg")
-                        if summ.get('h_cond_out_kJkg') is not None:
-                            print(f"  condenser outlet enthalpy: {summ['h_cond_out_kJkg']:.3f} kJ/kg")
-                        if rpt.get('summary') and rpt['summary'].get('warnings'):
-                            print('  warnings:', '; '.join(rpt['summary']['warnings']))
-                    except Exception:
-                        pass
-                else:
-                    out['close_report_error'] = res.get('issues')
-            except Exception:
-                # non-fatal: do not let a solver error change the close() behavior
-                pass
-
         return out
 
     def close_and_solve(self, PropsSI=None, target_power_kW: float = None) -> Dict[str, Any]:
@@ -334,11 +290,12 @@ class CycleBuilder:
 
         # ensure PropsSI provided; try to import lazily if not
         if PropsSI is None:
-            try:
-                from main import PropsSI as _PropsSI
-                PropsSI = _PropsSI
-            except Exception:
-                return {'ok': False, 'issues': ['PropsSI (CoolProp) not available to perform solves']}
+            _PropsSI = ENV_PropsSI
+            if _PropsSI is None:
+                _PropsSI = ENV_PropsSI
+                if _PropsSI is None:
+                    return {'ok': False, 'issues': ['PropsSI (CoolProp) not available to perform solves']}
+            PropsSI = _PropsSI
 
         # Build a simplified linear interpretation of components
         comps = self.components
@@ -399,11 +356,12 @@ class CycleBuilder:
         P_cond = float(condenser.get('P'))
         # ensure PropsSI provided; try to import lazily if not
         if PropsSI is None:
-            try:
-                from main import PropsSI as _PropsSI
-                PropsSI = _PropsSI
-            except Exception:
-                return {'ok': False, 'issues': ['PropsSI (CoolProp) not available to perform solves']}
+            _PropsSI = ENV_PropsSI
+            if _PropsSI is None:
+                _PropsSI = ENV_PropsSI
+                if _PropsSI is None:
+                    return {'ok': False, 'issues': ['PropsSI (CoolProp) not available to perform solves']}
+            PropsSI = _PropsSI
 
         # saturated liquid enthalpy at condenser pressure (kJ/kg)
         h_cond_liq = None
@@ -531,24 +489,9 @@ class CycleBuilder:
 
         # condenser
         P_cond = float(condenser.get('P'))
-        # robust saturated-liquid enthalpy lookup with multiple fallbacks
-        h_cond_liq = None
-        try:
-            h_cond_liq = PropsSI('H', 'P', P_cond * 1e6, 'Q', 0) / 1000.0
-        except Exception:
-            try:
-                # try saturated temperature then wrapper
-                T_sat = PropsSI('T', 'P', P_cond * 1e6, 'Q', 0)
-                h_cond_liq = SteamCycle.props_h_TQ(PropsSI, T_sat, 0)
-            except Exception:
-                try:
-                    # try direct p,T enthalpy at a cool liquid temp
-                    h_cond_liq = SteamCycle.props_h_pT(PropsSI, P_cond, 273.15 + 20)
-                    warnings.append('Used conservative estimate for h_cond_liq at 20 C')
-                except Exception:
-                    h_cond_liq = 100.0
-                    warnings.append('Used numeric fallback h_cond_liq=100.0 kJ/kg; properties unavailable')
 
+        # Use the previously computed h_cond_liq and warnings from earlier
+        # (we perform saturated-liquid lookups once earlier to avoid duplicate warnings).
         h_cond_out, q_rej = SteamCycle.condenser(PropsSI, h_prev, P_cond)
 
         report['per_kg']['stages'] = stages
@@ -584,9 +527,17 @@ class CycleBuilder:
 
         # Scale mass flow to meet target_power_kW if provided. total_work_kJkg * m_dot_kg_s / 1 kW = kJ/s = kW
         if target_power_kW is None:
-            report['summary']['note'] = 'No scale applied; provide target_power_kW to compute m_dot and totals.'
+            # Per-kg results (no scaling). To compute mass flow and totals, supply target_power_kW.
+            report['summary']['note'] = 'Per-kg results (no scaling). Provide target_power_kW to compute m_dot and totals.'
             if warnings:
-                report['summary']['warnings'] = warnings
+                # deduplicate warnings while preserving order
+                seen = set()
+                uniq = []
+                for w in warnings:
+                    if w not in seen:
+                        seen.add(w)
+                        uniq.append(w)
+                report['summary']['warnings'] = uniq
             return {'ok': True, 'report': report}
 
         # convert per-kg work from kJ/kg to kW per kg/s: 1 kg/s * kJ/kg = kJ/s = kW
@@ -946,9 +897,9 @@ def run_builder_cli():
         print('\nMenu:')
         print('  1) Add gadget')
         print('  2) Remove gadget')
-        print('  4) Close cycle (validate and show summary)')
+        print('  4) Close cycle (validate and return summary)')
         print('  5) Export JSON')
-        print('  6) Close & solve (compute mass flows for target power)')
+        print('  6) Return to main menu (finish building)')
         print('  7) Import JSON')
         print('  0) Quit (discard)')
         choice = input('Choose an action: ').strip()
@@ -1014,44 +965,15 @@ def run_builder_cli():
                 print('Remove failed:', e)
         
         elif choice == '4':
-            # Close (run solver without scaling) and show per-kg results
-            try:
-                from main import PropsSI as _PropsSI
-            except Exception:
-                _PropsSI = None
-
-            res = builder.close_and_solve(_PropsSI, target_power_kW=None)
-            if not res.get('ok'):
-                print('\nClose failed. Issues:')
+            # Close (validate only) and show per-kg results summary (do not run solver here)
+            res = builder.close()
+            if not res.get('valid'):
+                print('\nValidation failed. Issues:')
                 for it in res.get('issues', []):
                     print(' -', it)
             else:
-                print('\nClose report (per-kg results):')
-                pprint(res['report']['per_kg'])
-                if res['report'].get('summary'):
-                    print('\nSummary:')
-                    pprint(res['report']['summary'])
-
-                save = input('Save full report JSON? (y/N): ').strip().lower()
-                if save == 'y':
-                    fname = input('Filename (default close_report.json): ').strip() or 'close_report.json'
-                    try:
-                        with open(fname, 'w') as f:
-                            json.dump(res['report'], f, indent=2)
-                        print('Saved to', fname)
-                    except Exception as e:
-                        print('Save failed:', e)
-
-                save_txt = input('Save plain-text report (.txt)? (y/N): ').strip().lower()
-                if save_txt == 'y':
-                    fname = input('Filename (default close_report.txt): ').strip() or 'close_report.txt'
-                    try:
-                        text = _report_to_text(res['report'])
-                        with open(fname, 'w') as f:
-                            f.write(text)
-                        print('Saved text report to', fname)
-                    except Exception as e:
-                        print('Save failed:', e)
+                print('\nCycle serialized. Use the main menu to run simulations on this cycle.')
+                pprint(res['cycle'])
         elif choice == '5':
             out = builder.to_dict()
             filename = input('Filename to save (default cycle.json): ').strip() or 'cycle.json'
@@ -1062,49 +984,9 @@ def run_builder_cli():
             except Exception as e:
                 print('Save failed:', e)
         elif choice == '6':
-            # prompt for target power
-            tgt = input('Target power in kW (leave blank to skip scaling): ').strip()
-            try:
-                target_power_kW = float(tgt) if tgt != '' else None
-            except Exception:
-                print('Bad target value')
-                target_power_kW = None
-
-            # pass PropsSI lazily from main if available
-            try:
-                from main import PropsSI as _PropsSI
-            except Exception:
-                _PropsSI = None
-            res = builder.close_and_solve(_PropsSI, target_power_kW)
-            if not res.get('ok'):
-                print('Solve failed. Issues:')
-                for it in res.get('issues', []):
-                    print(' -', it)
-            else:
-                print('Solve report:')
-                pprint(res['report'])
-                # offer to write JSON and TXT reports
-                save = input('Save report JSON? (y/N): ').strip().lower()
-                if save == 'y':
-                    fname = input('Filename (default report.json): ').strip() or 'report.json'
-                    try:
-                        with open(fname, 'w') as f:
-                            json.dump(res['report'], f, indent=2)
-                        print('Saved to', fname)
-                    except Exception as e:
-                        print('Save failed:', e)
-
-                # offer to save a plain-text report
-                save_txt = input('Save plain-text report (.txt)? (y/N): ').strip().lower()
-                if save_txt == 'y':
-                    fname = input('Filename (default report.txt): ').strip() or 'report.txt'
-                    try:
-                        text = _report_to_text(res['report'])
-                        with open(fname, 'w') as f:
-                            f.write(text)
-                        print('Saved text report to', fname)
-                    except Exception as e:
-                        print('Save failed:', e)
+            # finish building and return to caller (main) with the constructed builder
+            print('Finishing builder and returning to main menu')
+            return builder
         elif choice == '0':
             print('Exiting builder.')
             break
@@ -1135,10 +1017,7 @@ if __name__ == '__main__':
             with open(fname, 'r') as f:
                 data = json.load(f)
             b = CycleBuilder.from_dict(data)
-            try:
-                from main import PropsSI as _PropsSI
-            except Exception:
-                _PropsSI = None
+            _PropsSI = ENV_PropsSI
             res = b.close_and_solve(_PropsSI, tgt)
             if not res.get('ok'):
                 print('Solve failed:', res.get('issues'))

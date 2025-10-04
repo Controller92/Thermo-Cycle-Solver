@@ -1,0 +1,10 @@
+{
+  "components": [
+    { "type": "Boiler", "params": { "P": 8.0, "T": 813.15, "eta": 0.9 } },
+    { "type": "Turbine", "params": { "P_out": 1.0, "eta": 0.88 } },
+    { "type": "ClosedFWH", "params": { "stage": 0, "P_fwh_MPa": 1.0, "h_fw_in_kJkg": 500.0, "h_fw_out_kJkg": 800.0 } },
+    { "type": "Turbine", "params": { "P_out": 0.01, "eta": 0.88 } },
+    { "type": "Condenser", "params": { "P": 0.01 } },
+    { "type": "Pump", "params": { "P_in": 0.01, "P_out": 8.0, "eta": 0.85, "T": 293.15 } }
+  ]
+}
