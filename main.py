@@ -220,6 +220,29 @@ def _select_files_menu(files: list) -> list:
     return [files[i] for i in sorted(picks)]
 
 
+def _parse_numeric_selection(s: str, options: list) -> list:
+    """Parse comma-separated numeric selection like '1' or '1,3' into option names.
+    If the user typed names instead (contains letters), return the raw list of names.
+    """
+    if not s:
+        return []
+    s = s.strip()
+    # If contains letters assume names provided
+    if any(c.isalpha() for c in s):
+        return [p.strip() for p in s.split(',') if p.strip()]
+    picks = []
+    for part in [p.strip() for p in s.split(',') if p.strip()]:
+        try:
+            idx = int(part)
+        except Exception:
+            continue
+        if 1 <= idx <= len(options):
+            name = options[idx - 1]
+            if name not in picks:
+                picks.append(name)
+    return picks
+
+
 def main_cli():
     """Interactive main menu: create new cycle or run existing JSONs."""
     print('Thermo_Sim main menu')
@@ -228,6 +251,7 @@ def main_cli():
         print('  1) Create new cycle (builder)')
         print('  2) Run existing example cycles (examples/)')
         print('  3) View / edit runtime targets')
+        print('  4) Manage reports (move existing reports / run cleanup)')
         print('  0) Quit')
         ch = input('Choose: ').strip()
         if ch == '1':
@@ -243,29 +267,31 @@ def main_cli():
                 if _PropsSI is None:
                     print('CoolProp not available; cannot run simulation')
                     continue
-                # Prompt for optional target power (blank => per-kg results)
-                tgt = input('Enter target power (e.g. 6, 6000kW, 6MW) or blank for per-kg: ').strip()
+                # Prompt for optional target power (blank => use runtime default)
+                default_kW = RUNTIME_TARGETS.get('w_dot_net_kW')
+                tgt = input(f'Enter target power (e.g. 6, 6000kW, 6MW) or blank to use default ({default_kW} kW), type "per-kg" for per-kg: ').strip()
                 try:
-                    tgtv = parse_power_input(tgt)
-                    # Inform user of interpretation
-                    if tgt.strip() == '':
-                        print('No target provided: running per-kg (no scaling).')
+                    if tgt == '':
+                        # use runtime default
+                        tgtv = float(default_kW)
+                        print(f'Using runtime default target power: {tgtv:.3f} kW')
+                    elif tgt.lower() in ('per-kg', 'perkg', 'none'):
+                        tgtv = None
+                        print('Requested per-kg results (no scaling).')
                     else:
+                        tgtv = parse_power_input(tgt)
                         if tgtv is None:
                             print('No scaling selected.')
                         else:
                             # show kW and note when bare number assumed MW
-                            if tgt.replace(',', '').strip().lower().rstrip('0123456789.+-eE') == '':
-                                # attempt to detect if user provided a bare number (no unit)
-                                stripped = tgt.replace(',', '').strip()
-                                # crude check: if last char is digit or part of float/scientific
-                                if stripped and (stripped[-1].isdigit() or stripped[-1] in '.eE') and not any(u in stripped.lower() for u in ('kw','mw','gw','w')):
-                                    print(f"Interpreting '{tgt}' as MW (default units). Using {tgtv:.3f} kW")
+                            stripped = tgt.replace(',', '').strip()
+                            if stripped and (stripped[-1].isdigit() or stripped[-1] in '.eE') and not any(u in stripped.lower() for u in ('kw','mw','gw','w')):
+                                print(f"Interpreting '{tgt}' as MW (default units). Using {tgtv:.3f} kW")
                             else:
                                 print(f"Using target power: {tgtv:.3f} kW")
                 except Exception:
-                    print('Invalid power input; using per-kg results')
-                    tgtv = None
+                    print('Invalid power input; using runtime default')
+                    tgtv = float(default_kW)
                 res = builder.close_and_solve(_PropsSI, target_power_kW=tgtv)
                 if not res.get('ok'):
                     print('Solve failed:', res.get('issues'))
@@ -275,7 +301,12 @@ def main_cli():
                     pprint(res['report'])
                     save = input('Save report JSON? (y/N): ').strip().lower()
                     if save == 'y':
-                        fname = input('Filename (default report.json): ').strip() or 'report.json'
+                        # default to reports/ directory to avoid mixing reports with source/example files
+                        default_reports_dir = 'reports'
+                        import os
+                        os.makedirs(default_reports_dir, exist_ok=True)
+                        default_name = os.path.join(default_reports_dir, 'report.json')
+                        fname = input(f'Filename (default {default_name}): ').strip() or default_name
                         try:
                             with open(fname, 'w') as f:
                                 import json
@@ -299,12 +330,17 @@ def main_cli():
                     if _PropsSI is None:
                         print('CoolProp not available; cannot run simulation')
                         break
-                    tgt = input('Enter target power for this run (e.g. 6, 6000kW, 6MW; blank=per-kg): ').strip()
+                    default_kW = RUNTIME_TARGETS.get('w_dot_net_kW')
+                    tgt = input(f'Enter target power for this run (e.g. 6, 6000kW, 6MW; blank uses default {default_kW} kW, type "per-kg" for per-kg): ').strip()
                     try:
-                        tgtv = parse_power_input(tgt)
-                        if tgt.strip() == '':
-                            print('No target provided: running per-kg (no scaling).')
+                        if tgt == '':
+                            tgtv = float(default_kW)
+                            print(f'Using runtime default target power: {tgtv:.3f} kW')
+                        elif tgt.lower() in ('per-kg', 'perkg', 'none'):
+                            tgtv = None
+                            print('Requested per-kg results (no scaling).')
                         else:
+                            tgtv = parse_power_input(tgt)
                             if tgtv is None:
                                 print('No scaling selected.')
                             else:
@@ -314,23 +350,135 @@ def main_cli():
                                 else:
                                     print(f"Using target power: {tgtv:.3f} kW")
                     except Exception:
-                        print('Invalid power input; using per-kg results')
-                        tgtv = None
+                        print('Invalid power input; using runtime default')
+                        tgtv = float(default_kW)
                     res = b.close_and_solve(_PropsSI, tgtv)
                     if not res.get('ok'):
                         print('Run failed:', res.get('issues'))
                     else:
                         from pprint import pprint
                         pprint(res['report'])
-                        outname = fn.rsplit('.', 1)[0] + '_report.json'
+                        import os
+                        reports_dir = 'reports'
+                        os.makedirs(reports_dir, exist_ok=True)
+                        base = os.path.basename(fn)
+                        outname = os.path.join(reports_dir, base.rsplit('.', 1)[0] + '_report.json')
                         with open(outname, 'w') as f:
                             import json
                             json.dump(res['report'], f, indent=2)
                         print('Saved report to', outname)
                 except Exception as e:
                     print('Error running', fn, e)
+            # After running selected examples, offer to run the sweep tool
+            try:
+                run_sweep = input('\nRun sweep and plot tool now for example cases? (y/N): ').strip().lower()
+                if run_sweep == 'y':
+                    import sys
+                    # collect a few simple sweep options
+                    pb = input('Boiler pressure points (blank=default): ').strip()
+                    tsh = input('Superheat points (blank=default): ').strip()
+                    # show the catalog so the user can pick numbers
+                    outputs_catalog = [
+                        'Q_fuel_req_kW', 'm_dot_req',
+                        'eta_u_nom', 'Q_fuel_kW',
+                        'm_dot_kg_s', 'eta_u_scaled',
+                        'W_out_kW', 'W_out_req_kW',
+                    ]
+                    print('\nAvailable outputs to plot:')
+                    for i, name in enumerate(outputs_catalog, start=1):
+                        print(f' {i:2d}) {name}')
+                    outputs = input('Outputs to plot (comma-separated, blank=eta_u_scaled). You can enter numbers (e.g. 1 or 1,3) or names: ').strip()
+                    # If the user provided a numeric selection like '1' or '1,3', translate to names
+                    if outputs and not any(c.isalpha() for c in outputs):
+                        parsed = _parse_numeric_selection(outputs, outputs_catalog)
+                        if parsed:
+                            outputs = ','.join(parsed)
+                    open_plots = input('Open plots after generation? (y/N): ').strip().lower()
+                    args = []
+                    if pb:
+                        args += ['--pb-points', pb]
+                    if tsh:
+                        args += ['--tsh-points', tsh]
+                    if outputs:
+                        args += ['--outputs', outputs]
+                    if open_plots == 'y':
+                        args += ['--open']
+                    # launch using the same Python interpreter so venv is used
+                    cmd = f"\"{sys.executable}\" examples/sweep_and_plot.py {' '.join(args)}"
+                    print('Launching sweep tool:', cmd)
+                    # run in a terminal so users can see output; non-blocking
+                    try:
+                        from subprocess import run
+                        # run and wait so control returns to the menu when sweep finishes
+                        run(cmd, shell=True)
+                    except Exception:
+                        # fallback: run and wait (may block)
+                        import os
+                        os.system(cmd)
+            except Exception:
+                # ignore sweep launcher errors and continue
+                pass
         elif ch == '3':
             _edit_runtime_targets()
+        elif ch == '4':
+            # Reports management submenu
+            print('\nReports manager:')
+            print('  1) Move existing report files into reports/manual/')
+            print('  2) Cleanup old reports (manual run)')
+            print('  0) Back')
+            rch = input('Choose: ').strip()
+            if rch == '1':
+                # move files into reports/manual/
+                import glob, shutil, os
+                reports_manual = os.path.join('reports', 'manual')
+                os.makedirs(reports_manual, exist_ok=True)
+                moved = []
+                # find JSON report files in examples/ and repository root
+                patterns = ['examples/*_report.json', '*_report.json']
+                for pat in patterns:
+                    for fn in glob.glob(pat):
+                        # skip reports already in reports/
+                        if os.path.commonpath([os.path.abspath(fn), os.path.abspath(reports_manual)]) == os.path.abspath(reports_manual):
+                            continue
+                        try:
+                            base = os.path.basename(fn)
+                            dst = os.path.join(reports_manual, base)
+                            shutil.move(fn, dst)
+                            moved.append(dst)
+                        except Exception as e:
+                            print('Failed to move', fn, e)
+                if moved:
+                    print('Moved reports:')
+                    for m in moved:
+                        print(' ', m)
+                else:
+                    print('No report files found to move.')
+            elif rch == '2':
+                # cleanup routine: ask user for age threshold and delete older files
+                import os, time, glob
+                thresh_days = input('Delete reports older than how many days? [365]: ').strip()
+                try:
+                    days = int(thresh_days) if thresh_days else 365
+                except Exception:
+                    days = 365
+                cutoff = time.time() - days * 86400
+                reports_root = 'reports'
+                removed = []
+                for fn in glob.glob(os.path.join(reports_root, '**', '*.json'), recursive=True):
+                    try:
+                        if os.path.getmtime(fn) < cutoff:
+                            os.remove(fn)
+                            removed.append(fn)
+                    except Exception:
+                        pass
+                if removed:
+                    print('Removed reports:')
+                    for r in removed:
+                        print(' ', r)
+                else:
+                    print('No reports older than', days, 'days were found.')
+            else:
+                continue
         elif ch == '0':
             print('Goodbye')
             break

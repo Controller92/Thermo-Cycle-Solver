@@ -88,8 +88,70 @@ else:
         ('Boiler', 'T', float(450.0), float(540.0), int(tsh_points)),
     ]
 
+def parse_numeric_selection(s, options):
+    """Parse a comma-separated numeric selection string like '1' or '1,3' and
+    return the corresponding option names from the options list. Invalid
+    entries are ignored. Indexing presented to the user is 1-based.
+    """
+    if not s:
+        return []
+    picks = []
+    for part in s.split(','):
+        part = part.strip()
+        if part == '':
+            continue
+        # allow user to enter names directly as a fallback
+        if any(c.isalpha() for c in part):
+            # treat as a raw name list separated by commas
+            return [p.strip() for p in s.split(',') if p.strip()]
+        try:
+            idx = int(part)
+        except Exception:
+            continue
+        if 1 <= idx <= len(options):
+            name = options[idx - 1]
+            if name not in picks:
+                picks.append(name)
+    return picks
+
+
 # outputs selection
-outputs = [o.strip() for o in args.outputs.split(',') if o.strip()]
+# If the user provided --outputs on the command-line, honor it. Otherwise when
+# running interactively present a numbered menu so the user can type numbers or
+# a comma-separated list (e.g. "1" or "1,3,4").
+default_outputs = [o.strip() for o in args.outputs.split(',') if o.strip()]
+if '--outputs' in sys.argv or not sys.stdin.isatty():
+    outputs = default_outputs
+else:
+    # present a sensible catalog of available scalar outputs
+    # prioritize the metrics that make good heatmaps for CHP analysis
+    outputs_catalog = [
+        'Q_fuel_req_kW', 'm_dot_req',
+        'eta_u_nom', 'Q_fuel_kW',
+        'm_dot_kg_s', 'eta_u_scaled',
+        'W_out_kW', 'W_out_req_kW',
+    ]
+    print('\nAvailable outputs to plot:')
+    for i, name in enumerate(outputs_catalog, start=1):
+        print(f' {i:2d}) {name}')
+    sel = input(f'Select outputs to plot by number (comma-separated) [default: 1]: ').strip()
+    if sel == '':
+        outputs = [outputs_catalog[0]]
+    else:
+        parsed = parse_numeric_selection(sel, outputs_catalog)
+        outputs = parsed if parsed else [outputs_catalog[0]]
+
+# Prefer the modern smooth 'turbo' colormap for perceptual rainbow-like maps.
+# Fallback to 'viridis' or 'jet' if 'turbo' isn't available.
+try:
+    plt.get_cmap('turbo')
+    DEFAULT_CMAP = 'turbo'
+except Exception:
+    try:
+        plt.get_cmap('viridis')
+        DEFAULT_CMAP = 'viridis'
+    except Exception:
+        DEFAULT_CMAP = 'jet'
 
 # small grids for quick runs (expand as you like)
 # Build arrays for each scan dimension. Convert temperatures for param 'T' to Kelvin.
@@ -108,8 +170,10 @@ cases = [
     ('RegenFWH', 'examples/cog_regen_fwh.json'),
 ]
 
-out_dir = 'examples/sweep_outputs'
-os.makedirs(out_dir, exist_ok=True)
+reports_dir = 'reports/sweep_outputs'
+plots_dir = 'plots/sweep_outputs'
+os.makedirs(reports_dir, exist_ok=True)
+os.makedirs(plots_dir, exist_ok=True)
 
 from itertools import product
 
@@ -149,11 +213,13 @@ for name, fn in cases:
         cb = CycleBuilder.from_dict({'components': comps})
         # run solver scaled to target power
         try:
-            res = cb.close_and_solve(PropsSI, TARGET_POWER_kW)
+            # disable ASCII diagram printing for batch sweeps to keep output compact
+            res = cb.close_and_solve(PropsSI, TARGET_POWER_kW, show_diagram=False)
         except Exception:
             # solver failed for this point; skip
             continue
         if not res.get('ok'):
+            # skip invalid points silently (optional: collect failure stats)
             continue
         rpt = res['report']
         summ = rpt['summary']
@@ -213,8 +279,8 @@ for name, fn in cases:
     # end of grid loop
     print('\n')
     # Save CSV/JSON
-    csv_fn = os.path.join(out_dir, f'{name}_sweep.csv')
-    json_fn = os.path.join(out_dir, f'{name}_sweep.json')
+    csv_fn = os.path.join(reports_dir, f'{name}_sweep.csv')
+    json_fn = os.path.join(reports_dir, f'{name}_sweep.json')
     import csv
     if results:
         keys = list(results[0].keys())
@@ -246,8 +312,26 @@ for name, fn in cases:
                     except ValueError:
                         continue
                     Z[i, j] = r.get(out, np.nan)
+                # Mask invalid values so contourf ignores them
+                Zm = np.ma.masked_invalid(Z)
+                # compute vmin/vmax from finite values (robust to outliers)
+                finite = Zm.compressed() if hasattr(Zm, 'compressed') else Zm[~np.isnan(Zm)]
+                if finite.size == 0:
+                    vmin = 0.0
+                    vmax = 1.0
+                else:
+                    # use percentiles to avoid a few outliers dominating the colormap
+                    vmin = float(np.nanpercentile(finite, 2))
+                    vmax = float(np.nanpercentile(finite, 98))
+                    if vmin == vmax:
+                        # expand a tiny bit so contouring has a non-zero range
+                        delta = abs(vmin) * 1e-3 if vmin != 0 else 1e-3
+                        vmin -= delta
+                        vmax += delta
                 plt.figure(figsize=(8, 6))
-                cp = plt.contourf(X, Y, Z, levels=12, cmap='viridis')
+                # use more levels for smoother gradients; 30-50 is a good range
+                levels = 40
+                cp = plt.contourf(X, Y, Zm, levels=levels, cmap=DEFAULT_CMAP, vmin=vmin, vmax=vmax, extend='both')
                 plt.colorbar(cp, label=out)
                 xlabel = f"{dim0[0]}.{dim0[1]}"
                 ylabel = f"{dim1[0]}.{dim1[1]}"
@@ -259,7 +343,7 @@ for name, fn in cases:
                 plt.xlabel(xlabel)
                 plt.ylabel(ylabel)
                 plt.title(f'{name}: {out}')
-                fig_fn = os.path.join(out_dir, f'{name}_{out}.png')
+                fig_fn = os.path.join(plots_dir, f'{name}_{out}.png')
                 plt.savefig(fig_fn, dpi=150)
                 plt.close()
                 print('Saved plot', fig_fn)
@@ -284,7 +368,7 @@ for name, fn in cases:
                 plt.xlabel(f"{dim0[0]}.{dim0[1]}")
                 plt.ylabel(out)
                 plt.title(f'{name}: {out}')
-                fig_fn = os.path.join(out_dir, f'{name}_{out}.png')
+                fig_fn = os.path.join(plots_dir, f'{name}_{out}.png')
                 plt.savefig(fig_fn, dpi=150)
                 plt.close()
                 print('Saved plot', fig_fn)
@@ -296,4 +380,4 @@ for name, fn in cases:
     else:
         print('No valid results for', name)
 
-print('\nSweep complete. Outputs in', out_dir)
+print('\nSweep complete. Reports in', reports_dir, 'and plots in', plots_dir)

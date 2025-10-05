@@ -261,7 +261,7 @@ class CycleBuilder:
         out = {'valid': valid, 'issues': issues, 'cycle': self.to_dict()}
         return out
 
-    def close_and_solve(self, PropsSI=None, target_power_kW: float = None) -> Dict[str, Any]:
+    def close_and_solve(self, PropsSI=None, target_power_kW: float = None, show_diagram: bool = True) -> Dict[str, Any]:
         """Attempt to close the cycle and compute mass/energy balances.
 
         This implements a small, pragmatic solver covering common layouts:
@@ -274,14 +274,15 @@ class CycleBuilder:
 
         Returns a report dict containing per-kg states, energy flows, and scaled totals.
         """
-        # Print a simple ASCII diagram of the assembled cycle for quick user feedback
-        try:
-            ascii_diagram = self._render_ascii_diagram()
-            print('\nCycle diagram:')
-            print(ascii_diagram)
-        except Exception:
-            # non-fatal if diagram rendering fails
-            pass
+        # Optionally print a simple ASCII diagram of the assembled cycle for quick user feedback
+        if show_diagram:
+            try:
+                ascii_diagram = self._render_ascii_diagram()
+                print('\nCycle diagram:')
+                print(ascii_diagram)
+            except Exception:
+                # non-fatal if diagram rendering fails
+                pass
 
         # Basic validation first
         issues = self.validate()
@@ -1025,8 +1026,12 @@ if __name__ == '__main__':
             else:
                 print('Batch solve report:')
                 pprint(res['report'])
-                # save report next to input file
-                outname = fname.rsplit('.', 1)[0] + '_report.json'
+                # save report into reports/ to avoid mixing with example JSONs
+                import os
+                reports_dir = 'reports'
+                os.makedirs(reports_dir, exist_ok=True)
+                base = os.path.basename(fname)
+                outname = os.path.join(reports_dir, base.rsplit('.', 1)[0] + '_report.json')
                 with open(outname, 'w') as f:
                     json.dump(res['report'], f, indent=2)
                 print('Saved report to', outname)
